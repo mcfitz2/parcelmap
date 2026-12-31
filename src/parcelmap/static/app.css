@@ -30,6 +30,12 @@ button:hover, .button:hover { background: var(--raised); }
 #login h1 { font-size: 30px; }
 #login-error { color: var(--exception); margin: 0; max-width: 36ch; text-align: center; }
 
+.page { max-width: 68ch; margin: 0 auto; padding: 32px 16px 48px; }
+.page h1 { font-size: 26px; }
+.page h2 { font-size: 17px; color: var(--text); margin: 28px 0 6px; }
+.page ul { padding-left: 20px; }
+.page li { margin: 6px 0; }
+
 #app { display: grid; grid-template-columns: 380px 1fr; height: 100dvh; }
 #panel { overflow-y: auto; border-right: 1px solid var(--line); padding-bottom: 24px; }
 #panel > header {

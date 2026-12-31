@@ -133,6 +133,8 @@ def test_everything_private_needs_sign_in(tmp_path):
     assert c.get("/auth/gmail").status_code == 401
     assert c.get("/docs").status_code == c.get("/openapi.json").status_code == c.get("/metrics").status_code == 404
     assert c.get("/healthz").status_code == 200
+    # Google links to it, so it must open without an account.
+    assert "Limited Use" in c.get("/privacy").text
     assert c.get("/", headers={"Host": "evil.test"}).status_code == 400
 
 

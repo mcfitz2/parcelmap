@@ -331,6 +331,10 @@ def create_app(cfg: Config, store: Store, start_worker: bool = True) -> FastAPI:
     def index():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/privacy")
+    def privacy():
+        return FileResponse(STATIC / "privacy.html")
+
     app.mount("/", StaticFiles(directory=STATIC))
     return app
 
