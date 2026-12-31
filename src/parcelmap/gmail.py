@@ -2,6 +2,7 @@
 
 import base64
 import logging
+import time
 from datetime import UTC, datetime, tzinfo
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,22 @@ QUERY = (
     'in:anywhere -in:spam -in:sent -in:drafts {tracking shipped shipment dispatched delivered "out for delivery"'
     ' "on its way" "on the way" "arriving" "order confirmed" "order received" subject:ordered "trade assurance" logistics}'
 )
+
+
+QUOTA_WAITS = (15, 30, 60)  # the quota is per minute
+
+
+class RateLimited(Exception):
+    pass
+
+
+def _limited(r: httpx.Response) -> bool:
+    if r.status_code == 429:
+        return True
+    # Gmail also reports the quota as 403, like a real lack of permission.
+    return r.status_code == 403 and any(
+        e.get("reason") in ("rateLimitExceeded", "userRateLimitExceeded") for e in r.json()["error"].get("errors", [])
+    )
 
 
 class NeedsReconnect(Exception):
@@ -80,6 +97,17 @@ class Gmail:
         r.raise_for_status()
         return r.json()["access_token"]
 
+    def _get(self, url: str, auth: dict, params: dict) -> httpx.Response:
+        """GET that waits out Gmail's per-minute quota, which a first sync exceeds."""
+        for wait in (*QUOTA_WAITS, None):
+            r = self.http.get(url, headers=auth, params=params)
+            if not _limited(r):
+                return r
+            if wait is not None:
+                log.info("gmail quota reached, waiting %d s", wait)
+                time.sleep(wait)
+        raise RateLimited("Gmail is limiting requests. The sync continues at the next check.")
+
     def sync_all(self) -> None:
         for box in self.store.rows("SELECT * FROM mailboxes"):
             try:
@@ -89,6 +117,9 @@ class Gmail:
             except NeedsReconnect as e:
                 self.store.run("UPDATE mailboxes SET error=? WHERE email=?", str(e), box["email"])
                 log.warning("gmail needs reconnecting")
+            except RateLimited as e:
+                self.store.run("UPDATE mailboxes SET error=? WHERE email=?", str(e), box["email"])
+                log.warning("gmail quota still exceeded")
             except Exception as e:
                 self.store.run(
                     "UPDATE mailboxes SET error=? WHERE email=?", f"Sync failed: {type(e).__name__}", box["email"]
@@ -105,7 +136,7 @@ class Gmail:
         params = {"q": f"{QUERY} after:{after}", "includeSpamTrash": "true", "maxResults": 500}
         ids: list[str] = []
         while True:
-            r = self.http.get(f"{API}/messages", headers=auth, params=params)
+            r = self._get(f"{API}/messages", auth, params)
             r.raise_for_status()
             page = r.json()
             ids += [m["id"] for m in page.get("messages", [])]
@@ -114,21 +145,22 @@ class Gmail:
             params["pageToken"] = page["nextPageToken"]
 
         seen = {r["message_id"] for r in self.store.rows("SELECT message_id FROM seen WHERE mailbox=?", box["email"])}
-        mails = []
-        for mid in ids:
+        count = 0
+        # Gmail lists newest first. Go oldest first, so an order exists before its
+        # shipping mail arrives, and store each one, so a failure loses no progress.
+        for mid in reversed(ids):
             if mid in seen:
                 continue
-            r = self.http.get(f"{API}/messages/{mid}", headers=auth, params={"format": "full"})
+            r = self._get(f"{API}/messages/{mid}", auth, {"format": "full"})
             if r.status_code == 404:  # emptied from Trash in the meantime
                 continue
             r.raise_for_status()
-            mails.append(to_mail(r.json(), self.tz))
-        # Oldest first, so an order exists before its shipping mail arrives.
-        for mail in sorted(mails, key=lambda m: m.date):
+            mail = to_mail(r.json(), self.tz)
             try:
                 findings = parse(mail)
             except Exception:
                 log.exception("could not parse message %s", mail.id)
                 findings = []
             self.store.apply(box["email"], mail, findings)
-        return len(mails)
+            count += 1
+        return count

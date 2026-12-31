@@ -55,3 +55,54 @@ def test_revoked_access_is_reported():
     g, store = setup(lambda req: httpx.Response(400, json={"error": "invalid_grant"}))
     g.sync_all()
     assert "Connect Gmail again" in store.one("SELECT error FROM mailboxes")["error"]
+
+
+def quota_handler(allowed):
+    """Gmail with three messages, listed newest first, that allows some fetches and then reports its quota."""
+    fetched = []
+
+    def handler(req):
+        if req.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "t"})
+        if req.url.path.endswith("/messages"):
+            return httpx.Response(200, json={"messages": [{"id": "c"}, {"id": "b"}, {"id": "a"}]})
+        if not allowed():
+            return httpx.Response(403, json={"error": {"status": "PERMISSION_DENIED", "errors": [{"reason": "rateLimitExceeded"}]}})
+        fetched.append(req.url.path[-1])
+        return httpx.Response(200, json={"id": fetched[-1], "internalDate": "1798500000000", "payload": {"headers": []}})
+
+    return handler, fetched
+
+
+def test_quota_is_waited_out(monkeypatch):
+    waits, answers = [], iter([True, False, False, True, True])
+    monkeypatch.setattr("parcelmap.gmail.time.sleep", waits.append)
+    handler, fetched = quota_handler(lambda: next(answers))
+    g, store = setup(handler)
+    g.sync_all()
+    assert fetched == ["a", "b", "c"] and waits == [15, 30]
+    box = store.one("SELECT last_sync, error FROM mailboxes")
+    assert box["last_sync"] and box["error"] is None
+
+
+def test_progress_survives_a_lasting_quota_error(monkeypatch):
+    monkeypatch.setattr("parcelmap.gmail.time.sleep", lambda _: None)
+    fetched = []
+    handler, fetched = quota_handler(lambda: len(fetched) < limit)
+    limit = 1
+    g, store = setup(handler)
+    g.sync_all()
+    box = store.one("SELECT last_sync, error FROM mailboxes")
+    assert box["last_sync"] is None and "limiting" in box["error"]
+    limit = 9
+    g.sync_all()
+    assert fetched == ["a", "b", "c"]
+    assert store.one("SELECT error FROM mailboxes")["error"] is None
+
+
+def test_other_403_is_not_retried(monkeypatch):
+    monkeypatch.setattr("parcelmap.gmail.time.sleep", lambda _: 1 / 0)
+    g, store = setup(lambda req: httpx.Response(200, json={"access_token": "t"}) if req.url.path == "/token" else
+                     httpx.Response(403, json={"error": {"errors": [{"reason": "insufficientPermissions"}]}}))  # fmt: skip
+    g.sync_all()
+    assert "HTTPStatusError" in store.one("SELECT error FROM mailboxes")["error"]

@@ -109,7 +109,7 @@ _ORDER_GENERIC = re.compile(
     r"\border(?:[ \t]*(?:number|num|no\.?|id))?[ \t]*[:#]*[ \t]*[:#]?\s?[ \t]*#?([A-Z]{0,5}-?\d[A-Z0-9-]{3,22})\b",
     re.IGNORECASE,
 )
-_JUNK_TITLE = re.compile(r"^(?:[-=_|*\s]*|view .*|image|qty.*|quantity.*|×.*|https?:.*|\(.*)$", re.IGNORECASE)
+_JUNK_TITLE = re.compile(r"^(?:[-=_|*\s]*|view .*|image|qty.*|quantity.*|×.*|<?https?:.*|[$€£¥]\s?\d.*|(?:shipment|order|tracking) (?:id|number|no)\b.*|free (?:return|shipping).*|\(.*)$", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s<>()\"|]+")
 
 

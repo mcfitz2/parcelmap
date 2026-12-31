@@ -58,6 +58,11 @@ EVENT_TEXT = {
 }  # fmt: skip
 
 
+def _items(title: str) -> set[str]:
+    """Items of an Amazon title such as "Socks, Paint, and more"."""
+    return {i for x in title.split(",") if (i := x.strip().lower()) and i != "and more"}
+
+
 def iso(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -174,6 +179,8 @@ class Store:
         with self.tx() as db:
             for f in findings:
                 p = self.match(f, when)
+                if p and merchant_key(f.merchant) == "amazon" and f.status != ORDERED:
+                    self._combine(p, f, when)
                 if p is None:
                     pid = db.execute(
                         "INSERT INTO packages (merchant,title,status,created,updated) VALUES (?,?,?,?,?)",
@@ -204,6 +211,30 @@ class Store:
                 ids.append(pid)
             db.execute("INSERT OR IGNORE INTO seen VALUES (?,?)", (mailbox, mail.id))
         return ids
+
+    def _combine(self, p: dict, f: Finding, when: str) -> None:
+        """Amazon puts several orders in one box, but its mail may cite only one of them.
+
+        Fold in waiting orders that the mail cites, or whose items account for
+        the ones the mail lists beyond this parcel's own.
+        """
+        if p["status"] != ORDERED:
+            return
+        extra = _items(f.title) - _items(p["title"])
+        since = iso(datetime.fromisoformat(when) - timedelta(days=14))
+        for q in self.rows(
+            "SELECT * FROM packages WHERE status=? AND number IS NULL AND id!=? AND created>=? ORDER BY id", ORDERED, p["id"], since
+        ):
+            if merchant_key(q["merchant"]) != "amazon":
+                continue
+            orders = {r["order_id"] for r in self.rows("SELECT order_id FROM orders WHERE package_id=?", q["id"])}
+            items = _items(q["title"])
+            if (orders and orders <= set(f.orders)) or (items and items <= extra):
+                self.merge(p["id"], q["id"])
+                extra -= items
+        # What is in the box, rather than what was in the order.
+        if f.title:
+            self.run("UPDATE packages SET title=? WHERE id=? AND renamed=0", f.title, p["id"])
 
     def _advance(self, pid: int, status: str, when: str) -> None:
         """Move status forward. Late or out-of-order news never moves it back."""

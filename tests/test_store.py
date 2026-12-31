@@ -188,3 +188,23 @@ def test_demo_refuses_public_url():
 
     with pytest.raises(SystemExit):
         load({"DEMO": "1", "BASE_URL": "https://parcels.test"})
+
+
+def test_amazon_box_with_several_orders():
+    b = Box()
+    b.mail(merchant="Amazon", orders=["1"], status="ordered", title="Chargers")
+    b.mail(merchant="Amazon", orders=["2"], status="ordered", title="Electronics")
+    b.mail(merchant="Amazon", orders=["3"], status="ordered", title="Electronics")
+    # The mails cite one order each, and not the same one.
+    b.mail(day=1, merchant="Amazon", orders=["2"], title="Chargers, Electronics")
+    b.mail(day=2, merchant="Amazon", orders=["1"], title="Chargers, Electronics", status="delivered")
+    assert [(p["title"], p["status"]) for p in b.all()] == [("Chargers, Electronics", "delivered"), ("Electronics", "ordered")]
+
+
+def test_amazon_mail_citing_all_orders_leaves_none_waiting():
+    b = Box()
+    b.mail(merchant="Amazon", orders=["1"], status="ordered", title="Fasteners")
+    b.mail(merchant="Amazon", orders=["2"], status="ordered", title="Electrical")
+    b.mail(day=1, merchant="Amazon", orders=["1", "2"], title="Paint, Tape, and more")
+    (p,) = b.all()
+    assert p["status"] == "in_transit"

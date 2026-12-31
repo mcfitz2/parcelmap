@@ -131,3 +131,12 @@ def test_will_be_delivered_is_not_delivered():
         "Soon to be delivered. Shipped today.\nTracking number: YT2600000000000001",
     )
     assert f.status == "in_transit"
+
+
+def test_shipping_boilerplate_is_not_a_title():
+    from parcelmap.mailparse import _JUNK_TITLE
+
+    for line in ("Shipment ID: AB-C1", "Free return shipping + package protection", "Order number 12", "$3.25", "<https://shop.example/x>"):
+        assert _JUNK_TITLE.match(line)
+    for line in ("Shipping scale", "Free-standing lamp", "Orderly notebook"):
+        assert not _JUNK_TITLE.match(line)
